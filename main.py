@@ -7,7 +7,7 @@ import uuid
 
 app = FastAPI(title="Receipt OCR API")
 
-# 允許所有來源跨網域呼叫（之後可改為你的 Vercel 網址以提升安全性）
+# 允許所有來源跨網域呼叫
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -16,7 +16,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 初始化 PaddleOCR（容器啟動時會自動下載並快取中英文模型）
+# 初始化 PaddleOCR（中英文模型）
 ocr = PaddleOCR(use_angle_cls=True, lang="ch")
 
 @app.get("/")
@@ -42,7 +42,7 @@ async def scan_receipt(file: UploadFile = File(...)):
         extracted_data = []
         if result and result[0]:
             for line in result[0]:
-                box = line[0]       # 文字四個角的座標 [[x1,y1], [x2,y2], [x3,y3], [x4,y4]]
+                box = line[0]       # 文字四個角的座標
                 text = line[1][0]   # 辨識出的文字內容
                 conf = line[1][1]   # 信心度 (0~1)
                 extracted_data.append({
@@ -59,6 +59,6 @@ async def scan_receipt(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
-        # 辨識完成後刪除暫存圖片，節省空間
+        # 辨識完成後刪除暫存圖片，釋放空間
         if os.path.exists(temp_path):
             os.remove(temp_path)
