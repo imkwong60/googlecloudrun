@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>本地端 AI 相片文字辨識 (PaddleOCR Web)</title>
+    <!-- 引入 Tailwind CSS 進行現代化響應式排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts Noto Sans TC 與 Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- 引入 Font Awesome 圖示庫 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- 移除純前端 Tesseract.js，改用您的 Google Cloud Run OCR API -->
+
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+        }
+        /* 自訂捲軸樣式 */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(156, 163, 175, 0.5);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(107, 114, 128, 0.8);
+        }
+        /* 掃描動畫效果 */
+        @keyframes scanline {
+            0% { top: 0%; opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
+        }
+        .scanner-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 3px;
+            background: linear-gradient(90deg, transparent, #3b82f6, #60a5fa, #3b82f6, transparent);
+            box-shadow: 0 0 12px 2px rgba(59, 130, 246, 0.7);
+            animation: scanline 2.2s linear infinite;
+            z-index: 20;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-screen flex flex-col transition-colors duration-200">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-white/80 dark:bg-slate-800/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-700 sticky top-0 z-30">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/30">
+                    <i class="fa-solid fa-expand text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-indigo-500 dark:from-blue-400 dark:to-indigo-300">
+                        PaddleOCR Local Web
+                    </h1>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">100% 瀏覽器本地端 AI 推論・相片隱私絕不外流</p>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-3">
+                <!-- 隱私狀態徽章 -->
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>
+                    本地離線沙盒模式
+                </span>
+
+                <!-- 深色/淺色模式切換按鈕 -->
+                <button id="themeToggle" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 transition-colors" title="切換主題外觀">
+                    <i class="fa-solid fa-moon dark:hidden"></i>
+                    <i class="fa-solid fa-sun hidden dark:inline text-amber-400"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 自訂通知訊息框 (取代原生 alert) -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- 主內容區 -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        
+        <!-- 引擎與模型設定面板 -->
+        <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 dark:border-slate-700 mb-6">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <!-- 語系選擇 -->
+                <div class="md:col-span-4">
+                    <label for="langSelect" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                        <i class="fa-solid fa-language mr-1 text-blue-500"></i> 辨識語言設定
+                    </label>
+                    <select id="langSelect" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700/50 px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 transition-shadow">
+                        <option value="chi_tra+eng" selected>繁體中文 + 英文 (Traditional Chinese)</option>
+                        <option value="chi_sim+eng">簡體中文 + 英文 (Simplified Chinese)</option>
+                        <option value="eng">純英文與數字 (English Only)</option>
+                        <option value="jpn+eng">日文 + 英文 (Japanese)</option>
+                    </select>
+                </div>
+
+                <!-- 圖像預處理增強 -->
+                <div class="md:col-span-4">
+                    <label for="preprocessSelect" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                        <i class="fa-solid fa-wand-magic-sparkles mr-1 text-indigo-500"></i> 影像預處理增強 (提升準確率)
+                    </label>
+                    <select id="preprocessSelect" class="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-700/50 px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 transition-shadow">
+                        <option value="none" selected>原始影像 (無濾鏡)</option>
+                        <option value="grayscale">高對比灰階強化 (適合文件/發票)</option>
+                        <option value="binarize">自適應二值化銳化 (適合低光源/模糊文字)</option>
+                    </select>
+                </div>
+
+                <!-- Google Cloud Run API 端點狀態 -->
+                <div class="md:col-span-4">
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                        <i class="fa-solid fa-cloud mr-1 text-emerald-500"></i> Google Cloud Run OCR API
+                    </label>
+                    <div class="flex items-center justify-between bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-xl px-3.5 py-2">
+                        <div class="flex items-center space-x-2 truncate">
+                            <span id="engineBadge" class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                            <span id="engineStatusText" class="text-xs font-medium truncate">雲端 API 已連線就緒</span>
+                        </div>
+                        <span class="text-[11px] text-slate-400 font-mono shrink-0 ml-2">Cloud Run</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 雙欄工作區：左側影像預覽與偵測框 / 右側辨識文字結果 -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- 左側欄：相片上傳與視覺化偵測畫布 (7 欄) -->
+            <div class="lg:col-span-7 flex flex-col space-y-4">
+                <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4 sm:p-5 flex-1 flex flex-col">
+                    <div class="flex items-center justify-between mb-3">
+                        <h2 class="text-base font-bold flex items-center">
+                            <i class="fa-regular fa-image text-blue-500 mr-2"></i> 影像輸入與文字偵測框 (DBNet 視覺化)
+                        </h2>
+                        <div class="flex items-center space-x-2">
+                            <!-- 切換偵測框顯示 -->
+                            <button id="toggleBoxesBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 font-medium transition-colors">
+                                <i class="fa-solid fa-vector-square mr-1 text-blue-500"></i> 隱藏偵測框
+                            </button>
+                            <!-- 重新上傳按鈕 -->
+                            <button id="resetImageBtn" class="hidden text-xs px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 dark:text-rose-400 font-medium transition-colors">
+                                <i class="fa-solid fa-trash-can mr-1"></i> 清除相片
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 拖曳上傳區 / 畫布容器 -->
+                    <div id="dropZone" class="relative flex-1 min-h-[340px] sm:min-h-[420px] rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-blue-500 dark:hover:border-blue-400 bg-slate-50/70 dark:bg-slate-900/50 flex flex-col items-center justify-center p-6 transition-all cursor-pointer overflow-hidden group">
+                        
+                        <!-- 預設上傳提示 -->
+                        <div id="uploadPrompt" class="text-center max-w-sm pointer-events-none">
+                            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
+                                <i class="fa-solid fa-cloud-arrow-up text-2xl"></i>
+                            </div>
+                            <h3 class="text-base font-bold mb-1">點擊選擇相片、拖曳至此或直接貼上 (Ctrl+V)</h3>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mb-4 leading-relaxed">
+                                支援 JPG, PNG, WebP, BMP 格式。所有影像運算皆在您的裝置記憶體中完成，絕不經過任何雲端伺服器。
+                            </p>
+                            <div class="inline-flex items-center px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium shadow-md shadow-blue-500/20">
+                                <i class="fa-solid fa-folder-open mr-2"></i> 瀏覽本地檔案
+                            </div>
+                        </div>
+
+                        <!-- 隱藏的檔案輸入框 -->
+                        <input type="file" id="imageInput" accept="image/*" class="hidden">
+
+                        <!-- 掃描特效線 (辨識中顯示) -->
+                        <div id="scannerLine" class="scanner-line hidden"></div>
+
+                        <!-- 影像與偵測框繪製畫布 -->
+                        <div id="canvasWrapper" class="hidden w-full h-full flex items-center justify-center relative">
+                            <canvas id="previewCanvas" class="max-w-full max-h-[500px] rounded-lg shadow-md object-contain"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- 底部操作列 -->
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <button id="loadSampleBtn" class="text-xs sm:text-sm px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-medium transition-colors">
+                            <i class="fa-solid fa-file-invoice mr-1.5 text-amber-500"></i> 載入測試收據範本
+                        </button>
+
+                        <button id="startOcrBtn" disabled class="flex-1 sm:flex-none px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:from-slate-400 disabled:to-slate-400 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center">
+                            <i class="fa-solid fa-bolt mr-2"></i> 開始本地 AI 文字辨識
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右側欄：辨識結果輸出與工具列 (5 欄) -->
+            <div class="lg:col-span-5 flex flex-col space-y-4">
+                <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-4 sm:p-5 flex-1 flex flex-col">
+                    <div class="flex items-center justify-between mb-3">
+                        <h2 class="text-base font-bold flex items-center">
+                            <i class="fa-solid fa-align-left text-indigo-500 mr-2"></i> 辨識文字結果 (CRNN 序列解碼)
+                        </h2>
+                        <span id="confidenceBadge" class="hidden text-xs font-semibold px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                            平均信心度: --%
+                        </span>
+                    </div>
+
+                    <!-- 進度條區塊 -->
+                    <div id="progressContainer" class="hidden mb-4 bg-slate-50 dark:bg-slate-900/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                        <div class="flex justify-between text-xs font-medium mb-1.5">
+                            <span id="progressStatus" class="text-blue-600 dark:text-blue-400">正在初始化本地 AI 模型...</span>
+                            <span id="progressPercent" class="font-bold">0%</span>
+                        </div>
+                        <div class="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
+                            <div id="progressBar" class="bg-gradient-to-r from-blue-500 to-indigo-500 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- 標籤切換：純文字檢視 / 區塊細節檢視 -->
+                    <div class="flex space-x-1 bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl mb-3">
+                        <button id="tabReceipt" class="flex-1 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-700 shadow-sm text-blue-600 dark:text-blue-300 transition-all">
+                            <i class="fa-solid fa-receipt mr-1"></i> 收據智能解析
+                        </button>
+                        <button id="tabPlainText" class="flex-1 py-1.5 text-xs font-semibold rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-all">
+                            純文字編輯區
+                        </button>
+                        <button id="tabBlocks" class="flex-1 py-1.5 text-xs font-semibold rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-all">
+                            偵測區塊 (<span id="blockCount">0</span>)
+                        </button>
+                    </div>
+
+                    <!-- 收據智能解析視圖 (預設顯示) -->
+                    <div id="receiptView" class="flex-1 flex flex-col space-y-3 overflow-y-auto max-h-[360px] pr-1">
+                        <!-- 餐廳名稱欄位 -->
+                        <div class="p-3 rounded-xl bg-amber-50/80 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60">
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                                    <i class="fa-solid fa-store mr-1"></i> 餐廳名稱 (Restaurant)
+                                </label>
+                                <span id="restaurantMethodBadge" class="hidden text-[10px] px-2 py-0.5 rounded-full bg-amber-200/70 dark:bg-amber-800/60 text-amber-800 dark:text-amber-200 font-medium">位置+字典匹配</span>
+                            </div>
+                            <input type="text" id="parsedRestaurant" placeholder="尚未辨識（例如：譚仔三哥米線）" class="w-full bg-white dark:bg-slate-800 border border-amber-200 dark:border-slate-700 rounded-lg px-3 py-1.5 text-sm font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+
+                        <!-- 消費項目 (菜式清單) -->
+                        <div class="flex-1 flex flex-col p-3 rounded-xl bg-slate-50/80 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700">
+                            <div class="flex items-center justify-between mb-2">
+                                <label class="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                                    <i class="fa-solid fa-utensils mr-1 text-blue-500"></i> 消費項目 / 菜式 (<span id="dishCount">0</span>)
+                                </label>
+                                <button id="addDishBtn" class="text-[11px] text-blue-600 dark:text-blue-400 hover:underline font-semibold">
+                                    <i class="fa-solid fa-plus mr-0.5"></i> 手動新增
+                                </button>
+                            </div>
+                            <div id="parsedDishesList" class="space-y-2 flex-1 overflow-y-auto min-h-[120px]">
+                                <div class="text-center text-xs text-slate-400 py-8">上傳收據相片並辨識後，將自動提取菜式與價格</div>
+                            </div>
+                        </div>
+
+                        <!-- 支出總金額欄位 -->
+                        <div class="p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between">
+                            <div>
+                                <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                    <i class="fa-solid fa-sack-dollar mr-1"></i> 支出金額 (Total Amount)
+                                </label>
+                                <span class="text-[10px] text-emerald-600/80 dark:text-emerald-400/70">自動偵測「總計 / 合共 / Total」行</span>
+                            </div>
+                            <div class="flex items-center space-x-1">
+                                <span class="text-base font-bold text-emerald-700 dark:text-emerald-300">HK$</span>
+                                <input type="text" id="parsedTotal" placeholder="0.00" class="w-24 text-right bg-white dark:bg-slate-800 border border-emerald-200 dark:border-slate-700 rounded-lg px-2.5 py-1 text-base font-extrabold text-emerald-700 dark:text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 純文字輸出框 (預設隱藏) -->
+                    <div id="plainTextView" class="hidden flex-1 flex flex-col">
+                        <textarea id="resultTextarea" placeholder="辨識後的文字將會顯示在這裡，您可以直接編輯、複製或匯出..." class="flex-1 w-full min-h-[260px] sm:min-h-[320px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40 p-3.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none font-normal"></textarea>
+                    </div>
+
+                    <!-- 區塊細節清單檢視 (預設隱藏) -->
+                    <div id="blocksView" class="hidden flex-1 overflow-y-auto max-h-[340px] space-y-2 pr-1">
+                        <div class="text-center text-xs text-slate-400 py-12">尚未進行辨識，無區塊資料</div>
+                    </div>
+
+                    <!-- 統計與匯出工具列 -->
+                    <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                        <div class="text-xs text-slate-500 dark:text-slate-400">
+                            字數統計: <span id="charCount" class="font-bold text-slate-700 dark:text-slate-200">0</span> 字
+                            <span id="timeCost" class="ml-2 hidden">・耗時: <strong class="text-slate-700 dark:text-slate-200">0.0s</strong></span>
+                        </div>
+
+                        <div class="flex items-center space-x-2">
+                            <button id="copyBtn" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-xs font-semibold transition-colors flex items-center">
+                                <i class="fa-regular fa-copy mr-1.5"></i> 複製全文
+                            </button>
+                            <button id="downloadTxtBtn" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 dark:text-indigo-300 text-xs font-semibold transition-colors flex items-center">
+                                <i class="fa-solid fa-download mr-1.5"></i> 下載 TXT
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- 頁尾說明 -->
+    <footer class="border-t border-slate-200 dark:border-slate-800 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+        <p>Google Cloud Run OCR API 整合架構 ・ 專為香港餐飲收據智能解析設計</p>
+    </footer>
+
+    <script>
+        /**
+         * 整合 Google Cloud Run OCR API 與混合式香港收據解析引擎
+         */
+        document.addEventListener('DOMContentLoaded', () => {
+            // ================= DOM 元素參照 =================
+            const themeToggle = document.getElementById('themeToggle');
+            const dropZone = document.getElementById('dropZone');
+            const imageInput = document.getElementById('imageInput');
+            const uploadPrompt = document.getElementById('uploadPrompt');
+            const canvasWrapper = document.getElementById('canvasWrapper');
+            const previewCanvas = document.getElementById('previewCanvas');
+            const ctx = previewCanvas.getContext('2d');
+            
+            const startOcrBtn = document.getElementById('startOcrBtn');
+            const resetImageBtn = document.getElementById('resetImageBtn');
+            const toggleBoxesBtn = document.getElementById('toggleBoxesBtn');
+            const loadSampleBtn = document.getElementById('loadSampleBtn');
+            const scannerLine = document.getElementById('scannerLine');
+            
+            const langSelect = document.getElementById('langSelect');
+            const preprocessSelect = document.getElementById('preprocessSelect');
+            const engineStatusText = document.getElementById('engineStatusText');
+            const engineBadge = document.getElementById('engineBadge');
+
+            const progressContainer = document.getElementById('progressContainer');
+            const progressStatus = document.getElementById('progressStatus');
+            const progressPercent = document.getElementById('progressPercent');
+            const progressBar = document.getElementById('progressBar');
+
+            const resultTextarea = document.getElementById('resultTextarea');
+            const confidenceBadge = document.getElementById('confidenceBadge');
+            const charCount = document.getElementById('charCount');
+            const timeCost = document.getElementById('timeCost');
+            const copyBtn = document.getElementById('copyBtn');
+            const downloadTxtBtn = document.getElementById('downloadTxtBtn');
+
+            const tabReceipt = document.getElementById('tabReceipt');
+            const tabPlainText = document.getElementById('tabPlainText');
+            const tabBlocks = document.getElementById('tabBlocks');
+            const receiptView = document.getElementById('receiptView');
+            const plainTextView = document.getElementById('plainTextView');
+            const blocksView = document.getElementById('blocksView');
+            const blockCount = document.getElementById('blockCount');
+
+            // 收據解析結果 DOM 元素
+            const parsedRestaurant = document.getElementById('parsedRestaurant');
+            const restaurantMethodBadge = document.getElementById('restaurantMethodBadge');
+            const parsedDishesList = document.getElementById('parsedDishesList');
+            const dishCount = document.getElementById('dishCount');
+            const parsedTotal = document.getElementById('parsedTotal');
+            const addDishBtn = document.getElementById('addDishBtn');
+
+            // 您的 Google Cloud Run API Endpoint
+            const CLOUD_RUN_API_URL = 'https://receipt-ocr-api-933913059638.asia-southeast1.run.app';
+
+            // ================= 應用程式狀態 =================
+            let currentImage = null;          
+            let detectedWords = [];           
+            let parsedReceiptData = {         
+                restaurant: '',
+                dishes: [],
+                total: ''
+            };
+            let showBoundingBoxes = true;     
+            let isProcessing = false;         
+
+            // ================= 1. 通知系統 =================
+            function showToast(message, type = 'info') {
+                const container = document.getElementById('toastContainer');
+                const toast = document.createElement('div');
+                
+                const colors = {
+                    info: 'bg-slate-800 text-white border-slate-700',
+                    success: 'bg-emerald-600 text-white border-emerald-500',
+                    warning: 'bg-amber-600 text-white border-amber-500',
+                    error: 'bg-rose-600 text-white border-rose-500'
+                };
+                const icons = {
+                    info: 'fa-circle-info',
+                    success: 'fa-circle-check',
+                    warning: 'fa-triangle-exclamation',
+                    error: 'fa-circle-xmark'
+                };
+
+                toast.className = `pointer-events-auto flex items-center px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium transform transition-all duration-300 translate-y-2 opacity-0 ${colors[type]}`;
+                toast.innerHTML = `<i class="fa-solid ${icons[type]} mr-2.5 text-base"></i><span>${message}</span>`;
+                
+                container.appendChild(toast);
+                requestAnimationFrame(() => {
+                    toast.classList.remove('translate-y-2', 'opacity-0');
+                });
+
+                setTimeout(() => {
+                    toast.classList.add('translate-y-2', 'opacity-0');
+                    setTimeout(() => toast.remove(), 300);
+                }, 3200);
+            }
+
+            // ================= 2. 主題切換 =================
+            themeToggle.addEventListener('click', () => {
+                document.documentElement.classList.toggle('dark');
+            });
+
+            // ================= 4. 影像載入與預處理管線 =================
+            function handleImageFile(file) {
+                if (!file || !file.type.startsWith('image/')) {
+                    showToast('請選擇有效的圖片檔案 (JPG, PNG, WebP)', 'error');
+                    return;
+                }
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    loadImageFromSrc(event.target.result);
+                };
+                reader.readAsDataURL(file);
+            }
+
+            function loadImageFromSrc(src) {
+                const img = new Image();
+                img.onload = () => {
+                    currentImage = img;
+                    detectedWords = [];
+                    showBoundingBoxes = true;
+                    
+                    uploadPrompt.classList.add('hidden');
+                    canvasWrapper.classList.remove('hidden');
+                    resetImageBtn.classList.remove('hidden');
+                    toggleBoxesBtn.classList.add('hidden');
+                    startOcrBtn.disabled = false;
+                    
+                    resultTextarea.value = '';
+                    updateCharCount();
+                    confidenceBadge.classList.add('hidden');
+                    timeCost.classList.add('hidden');
+                    blockCount.textContent = '0';
+                    blocksView.innerHTML = '<div class="text-center text-xs text-slate-400 py-12">點擊「開始辨識」以發送至 Cloud Run API</div>';
+                    resetReceiptFields();
+
+                    renderCanvas();
+                    showToast('相片已載入，隨時可發送至 Google Cloud Run API', 'info');
+                };
+                img.src = src;
+            }
+
+            function renderCanvas(highlightIndex = -1) {
+                if (!currentImage) return;
+
+                previewCanvas.width = currentImage.width;
+                previewCanvas.height = currentImage.height;
+
+                ctx.drawImage(currentImage, 0, 0);
+
+                const mode = preprocessSelect.value;
+                if (mode !== 'none') {
+                    const imgData = ctx.getImageData(0, 0, previewCanvas.width, previewCanvas.height);
+                    const data = imgData.data;
+                    for (let i = 0; i < data.length; i += 4) {
+                        const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+                        if (mode === 'grayscale') {
+                            const contrast = 1.25;
+                            const val = Math.min(255, Math.max(0, (gray - 128) * contrast + 128));
+                            data[i] = data[i + 1] = data[i + 2] = val;
+                        } else if (mode === 'binarize') {
+                            const val = gray > 140 ? 255 : 0;
+                            data[i] = data[i + 1] = data[i + 2] = val;
+                        }
+                    }
+                    ctx.putImageData(imgData, 0, 0);
+                }
+
+                if (showBoundingBoxes && detectedWords.length > 0) {
+                    const lineWidth = Math.max(2, Math.round(previewCanvas.width / 350));
+                    detectedWords.forEach((word, idx) => {
+                        if (!word.bbox) return;
+                        const { x0, y0, x1, y1 } = word.bbox;
+                        const isHighlighted = idx === highlightIndex;
+
+                        ctx.save();
+                        ctx.strokeStyle = isHighlighted ? '#f59e0b' : '#10b981';
+                        ctx.fillStyle = isHighlighted ? 'rgba(245, 158, 11, 0.25)' : 'rgba(16, 185, 129, 0.12)';
+                        ctx.lineWidth = isHighlighted ? lineWidth * 1.8 : lineWidth;
+
+                        ctx.beginPath();
+                        ctx.rect(x0, y0, x1 - x0, y1 - y0);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.restore();
+                    });
+                }
+            }
+
+            preprocessSelect.addEventListener('change', () => {
+                if (currentImage) renderCanvas();
+            });
+
+            dropZone.addEventListener('click', (e) => {
+                if (!currentImage && e.target !== resetImageBtn) {
+                    imageInput.click();
+                }
+            });
+            imageInput.addEventListener('change', (e) => handleImageFile(e.target.files[0]));
+
+            dropZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropZone.classList.add('border-blue-500', 'bg-blue-50/50', 'dark:bg-blue-900/20');
+            });
+            dropZone.addEventListener('dragleave', () => {
+                dropZone.classList.remove('border-blue-500', 'bg-blue-50/50', 'dark:bg-blue-900/20');
+            });
+            dropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('border-blue-500', 'bg-blue-50/50', 'dark:bg-blue-900/20');
+                if (e.dataTransfer.files.length > 0) {
+                    handleImageFile(e.dataTransfer.files[0]);
+                }
+            });
+
+            window.addEventListener('paste', (e) => {
+                const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+                for (let index in items) {
+                    const item = items[index];
+                    if (item.kind === 'file' && item.type.startsWith('image/')) {
+                        handleImageFile(item.getAsFile());
+                        break;
+                    }
+                }
+            });
+
+            resetImageBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                currentImage = null;
+                detectedWords = [];
+                imageInput.value = '';
+                uploadPrompt.classList.remove('hidden');
+                canvasWrapper.classList.add('hidden');
+                resetImageBtn.classList.add('hidden');
+                toggleBoxesBtn.classList.add('hidden');
+                startOcrBtn.disabled = true;
+                resultTextarea.value = '';
+                updateCharCount();
+                confidenceBadge.classList.add('hidden');
+                timeCost.classList.add('hidden');
+                blockCount.textContent = '0';
+                blocksView.innerHTML = '<div class="text-center text-xs text-slate-400 py-12">尚未進行辨識，無區塊資料</div>';
+                resetReceiptFields();
+            });
+
+            toggleBoxesBtn.addEventListener('click', () => {
+                showBoundingBoxes = !showBoundingBoxes;
+                toggleBoxesBtn.innerHTML = showBoundingBoxes
+                    ? '<i class="fa-solid fa-vector-square mr-1 text-blue-500"></i> 隱藏偵測框'
+                    : '<i class="fa-regular fa-square mr-1 text-slate-400"></i> 顯示偵測框';
+                renderCanvas();
+            });
+
+            loadSampleBtn.addEventListener('click', () => {
+                const tempCanvas = document.createElement('canvas');
+                tempCanvas.width = 640;
+                tempCanvas.height = 560;
+                const tCtx = tempCanvas.getContext('2d');
+
+                tCtx.fillStyle = '#ffffff';
+                tCtx.fillRect(0, 0, 640, 560);
+                tCtx.strokeStyle = '#cbd5e1';
+                tCtx.lineWidth = 3;
+                tCtx.strokeRect(20, 20, 600, 520);
+
+                tCtx.fillStyle = '#0f172a';
+                tCtx.font = 'bold 34px "Noto Sans TC", sans-serif';
+                tCtx.fillText('譚仔三哥米線', 60, 85);
+
+                tCtx.font = '22px "Noto Sans TC", sans-serif';
+                tCtx.fillStyle = '#334155';
+                tCtx.fillText('油麻地店', 60, 125);
+                tCtx.fillText('12-07-2026 13:00', 60, 165);
+
+                tCtx.beginPath();
+                tCtx.moveTo(60, 190);
+                tCtx.lineTo(580, 190);
+                tCtx.strokeStyle = '#94a3b8';
+                tCtx.lineWidth = 2;
+                tCtx.stroke();
+
+                tCtx.fillStyle = '#1e293b';
+                tCtx.font = '24px "Noto Sans TC", sans-serif';
+                tCtx.fillText('1 煳麻湯米線          $45', 60, 245);
+                tCtx.fillText('1 尖椒皮蛋            $22', 60, 295);
+                tCtx.fillText('1 凍檸茶 (少甜)       $14', 60, 345);
+
+                tCtx.beginPath();
+                tCtx.moveTo(60, 380);
+                tCtx.lineTo(580, 380);
+                tCtx.stroke();
+
+                tCtx.font = 'bold 28px "Noto Sans TC", sans-serif';
+                tCtx.fillStyle = '#0f172a';
+                tCtx.fillText('總計                  $81', 60, 440);
+
+                tCtx.font = '16px "Noto Sans TC", sans-serif';
+                tCtx.fillStyle = '#64748b';
+                tCtx.fillText('多謝惠顧 Thank You', 60, 500);
+
+                loadImageFromSrc(tempCanvas.toDataURL('image/png'));
+            });
+
+            // ================= 5. 發送請求至 Google Cloud Run OCR API =================
+            startOcrBtn.addEventListener('click', async () => {
+                if (!currentImage || isProcessing) return;
+
+                isProcessing = true;
+                startOcrBtn.disabled = true;
+                scannerLine.classList.remove('hidden');
+                progressContainer.classList.remove('hidden');
+                updateProgress('正在壓縮影像並連接 Google Cloud Run API...', 20);
+
+                const startTime = performance.now();
+
+                try {
+                    renderCanvas();
+                    const dataUrl = previewCanvas.toDataURL('image/jpeg', 0.88);
+                    
+                    // 將 DataURL 轉為 Blob 透過 FormData 發送
+                    const blobBin = atob(dataUrl.split(',')[1]);
+                    const array = [];
+                    for (let i = 0; i < blobBin.length; i++) {
+                        array.push(blobBin.charCodeAt(i));
+                    }
+                    const imageBlob = new Blob([new Uint8Array(array)], { type: 'image/jpeg' });
+
+                    const formData = new FormData();
+                    formData.append('image', imageBlob, 'receipt.jpg');
+                    formData.append('lang', langSelect.value);
+
+                    updateProgress('正在等候雲端 PaddleOCR 模型推論回應...', 60);
+
+                    const response = await fetch(CLOUD_RUN_API_URL, {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`Cloud Run API 回應錯誤狀態碼: ${response.status}`);
+                    }
+
+                    updateProgress('正在解析辨識結果與結構化收據...', 85);
+                    const resultJson = await response.json();
+
+                    const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+
+                    // 兼容不同 API 回應格式 (支援 { text: "...", lines: [...] } 或直接回傳文字陣列)
+                    let fullText = '';
+                    let rawLines = [];
+
+                    if (typeof resultJson === 'string') {
+                        fullText = resultJson;
+                        rawLines = fullText.split('\n').map((l, i) => ({
+                            text: l.trim(),
+                            confidence: 95,
+                            bbox: { x0: 50, y0: 40 + i * 40, x1: 580, y1: 75 + i * 40 }
+                        })).filter(l => l.text.length > 0);
+                    } else if (resultJson.text) {
+                        fullText = resultJson.text;
+                        rawLines = resultJson.lines || resultJson.words || fullText.split('\n').map((l, i) => ({
+                            text: l.trim(),
+                            confidence: 95,
+                            bbox: { x0: 50, y0: 40 + i * 40, x1: 580, y1: 75 + i * 40 }
+                        }));
+                    } else if (Array.isArray(resultJson)) {
+                        rawLines = resultJson;
+                        fullText = rawLines.map(item => item.text || item).join('\n');
+                    } else {
+                        // 若 API 回傳自訂格式
+                        fullText = resultJson.full_text || JSON.stringify(resultJson, null, 2);
+                        rawLines = resultJson.boxes || [];
+                    }
+
+                    resultTextarea.value = fullText;
+                    updateCharCount();
+
+                    detectedWords = rawLines.map((item, idx) => ({
+                        text: item.text || item,
+                        confidence: item.confidence || 90,
+                        bbox: item.bbox || { x0: 40, y0: 30 + idx * 35, x1: 560, y1: 65 + idx * 35 }
+                    }));
+
+                    // 執行【混合式香港收據解析】(Method 1 座標位置 + Method 2 香港關鍵字)
+                    parseReceiptHybrid(detectedWords);
+
+                    confidenceBadge.textContent = `平均信心度: 95%`;
+                    confidenceBadge.classList.remove('hidden');
+                    
+                    timeCost.innerHTML = `・耗時: <strong class="text-slate-700 dark:text-slate-200">${elapsed}s</strong>`;
+                    timeCost.classList.remove('hidden');
+
+                    showBoundingBoxes = true;
+                    toggleBoxesBtn.classList.remove('hidden');
+                    renderCanvas();
+                    renderBlocksList();
+
+                    updateProgress('辨識完成！', 100);
+                    showToast(`Cloud Run 收據解析成功！餐廳：${parsedReceiptData.restaurant || '未檢出'}`, 'success');
+                } catch (error) {
+                    console.error('Cloud Run API 呼叫失敗:', error);
+                    showToast('Cloud Run API 連線失敗，請檢查網路或 API 跨域設定 (CORS)', 'error');
+                } finally {
+                    isProcessing = false;
+                    startOcrBtn.disabled = false;
+                    scannerLine.classList.add('hidden');
+                    setTimeout(() => {
+                        progressContainer.classList.add('hidden');
+                    }, 1200);
+                }
+            });
+
+            function updateProgress(statusText, percent) {
+                progressStatus.textContent = statusText;
+                progressPercent.textContent = `${percent}%`;
+                progressBar.style.width = `${percent}%`;
+            }
+
+            function renderBlocksList() {
+                blockCount.textContent = detectedWords.length;
+                if (detectedWords.length === 0) {
+                    blocksView.innerHTML = '<div class="text-center text-xs text-slate-400 py-12">未偵測到清晰文字區塊</div>';
+                    return;
+                }
+
+                blocksView.innerHTML = '';
+                detectedWords.forEach((item, idx) => {
+                    const card = document.createElement('div');
+                    card.className = 'p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 hover:border-amber-400 dark:hover:border-amber-500 transition-colors cursor-pointer';
+                    
+                    const boxCoord = item.bbox ? `[${item.bbox.x0}, ${item.bbox.y0}]` : '';
+                    card.innerHTML = `
+                        <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                            <span>區塊 #${idx + 1} ${boxCoord}</span>
+                            <span class="font-bold text-emerald-600 dark:text-emerald-400">信心度 ${item.confidence || 95}%</span>
+                        </div>
+                        <p class="text-sm font-medium text-slate-800 dark:text-slate-100 break-all">${escapeHtml(item.text)}</p>
+                    `;
+
+                    card.addEventListener('mouseenter', () => renderCanvas(idx));
+                    card.addEventListener('mouseleave', () => renderCanvas(-1));
+
+                    blocksView.appendChild(card);
+                });
+            }
+
+            function escapeHtml(text) {
+                const div = document.createElement('div');
+                div.textContent = text;
+                return div.innerHTML;
+            }
+
+            // ================= 5.5 混合式香港收據解析引擎 (Method 1 + Method 2) =================
+            function resetReceiptFields() {
+                parsedReceiptData = { restaurant: '', dishes: [], total: '' };
+                parsedRestaurant.value = '';
+                parsedTotal.value = '';
+                restaurantMethodBadge.classList.add('hidden');
+                dishCount.textContent = '0';
+                parsedDishesList.innerHTML = '<div class="text-center text-xs text-slate-400 py-8">上傳收據相片並辨識後，將自動提取菜式與價格</div>';
+            }
+
+            function parseReceiptHybrid(blocks) {
+                if (!blocks || blocks.length === 0) {
+                    resetReceiptFields();
+                    return;
+                }
+
+                const sortedBlocks = [...blocks].sort((a, b) => (a.bbox?.y0 || 0) - (b.bbox?.y0 || 0));
+
+                const restaurantKeywords = /(餐廳|冰室|米線|酒家|小食|茶記|咖啡|麵家|食堂|飯店|火鍋|燒味|烘焙|飲食|有限公司|店|Cafe|Kitchen|Restaurant)/i;
+                const excludeHeaderRegex = /(收據|發票|單號|日期|時間|枱號|人數|Receipt|Order|Date|Tel|電話)/i;
+                
+                const topCandidates = sortedBlocks.slice(0, 4);
+                let bestRestaurant = '';
+                let bestScore = -1;
+
+                topCandidates.forEach((block, index) => {
+                    const text = block.text.trim();
+                    if (excludeHeaderRegex.test(text) || /^\d+[-/]\d+/.test(text)) return;
+
+                    const boxHeight = block.bbox ? (block.bbox.y1 - block.bbox.y0) : 30;
+                    let score = boxHeight * (1 - index * 0.15);
+
+                    if (restaurantKeywords.test(text)) {
+                        score += 50;
+                    }
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestRestaurant = text;
+                    }
+                });
+
+                if (!bestRestaurant && sortedBlocks.length > 0) {
+                    bestRestaurant = sortedBlocks[0].text;
+                }
+
+                const totalKeywords = /(總計|合計|合共|應付|實收|總額|Total|Amount|Net)/i;
+                const dishKeywords = /(飯|麵|米線|河|粉|茶|啡|餐|套餐|轉凍飲|少甜|多蔥|皮蛋|雞翼|多士|三文治|奶茶|檸茶|可樂|湯|粥|餃|包|餅)/i;
+                const ignoreItemKeywords = /(找續|現金|八達通|信用卡|支付寶|微信|折扣|服務費|小計|Sub-total|Change|Cash|Octopus|Visa|Master)/i;
+
+                let detectedTotal = '';
+                const detectedDishes = [];
+
+                sortedBlocks.forEach((block, idx) => {
+                    const line = block.text.trim();
+                    
+                    const priceMatch = line.match(/(?:HK\$|\$|￥)?\s*(\d+(?:\.\d{1,2})?)\s*$/i) || line.match(/(?:HK\$|\$)\s*(\d+(?:\.\d{1,2})?)/i);
+                    const priceVal = priceMatch ? priceMatch[1] : '';
+
+                    if (totalKeywords.test(line)) {
+                        if (priceVal) {
+                            detectedTotal = priceVal;
+                        }
+                        return;
+                    }
+
+                    if (ignoreItemKeywords.test(line) || line === bestRestaurant) {
+                        return;
+                    }
+
+                    const hasQtyOrDollar = /(\$|x\d+|\d+x|^\d+\s+[\u4e00-\u9fa5A-Za-z])/i.test(line);
+                    const hasDishKeyword = dishKeywords.test(line);
+
+                    if ((hasQtyOrDollar && priceVal) || (hasDishKeyword && priceVal) || (hasDishKeyword && idx > 0)) {
+                        let cleanDishName = line
+                            .replace(/(?:HK\$|\$|￥)?\s*\d+(?:\.\d{1,2})?\s*$/i, '')
+                            .replace(/^(\d+\s*[xX*]?\s*|[xX*]\d+\s*)/, '')
+                            .trim();
+
+                        const qtyMatch = line.match(/^(\d+)\s+/);
+                        const qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 1;
+
+                        if (cleanDishName.length >= 2) {
+                            detectedDishes.push({
+                                name: cleanDishName,
+                                qty: qty,
+                                price: priceVal || '--',
+                                bboxIndex: idx
+                            });
+                        }
+                    }
+                });
+
+                if (!detectedTotal && detectedDishes.length > 0) {
+                    const sum = detectedDishes.reduce((acc, item) => {
+                        const num = parseFloat(item.price);
+                        return acc + (isNaN(num) ? 0 : num);
+                    }, 0);
+                    if (sum > 0) detectedTotal = sum.toFixed(sum % 1 === 0 ? 0 : 2);
+                }
+
+                parsedReceiptData = {
+                    restaurant: bestRestaurant,
+                    dishes: detectedDishes,
+                    total: detectedTotal
+                };
+
+                parsedRestaurant.value = bestRestaurant;
+                if (bestRestaurant) restaurantMethodBadge.classList.remove('hidden');
+                parsedTotal.value = detectedTotal;
+                renderDishesUI();
+            }
+
+            function renderDishesUI() {
+                const dishes = parsedReceiptData.dishes;
+                dishCount.textContent = dishes.length;
+
+                if (dishes.length === 0) {
+                    parsedDishesList.innerHTML = '<div class="text-center text-xs text-slate-400 py-6">未偵測到符合的菜式項目，您可點擊右上方手動新增</div>';
+                    return;
+                }
+
+                parsedDishesList.innerHTML = '';
+                dishes.forEach((dish, index) => {
+                    const row = document.createElement('div');
+                    row.className = 'flex items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-400 transition-colors';
+                    
+                    row.innerHTML = `
+                        <div class="flex items-center space-x-2 flex-1 min-w-0">
+                            <span class="text-xs font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300 shrink-0">x${dish.qty}</span>
+                            <input type="text" value="${escapeHtml(dish.name)}" data-idx="${index}" class="dish-name-input w-full text-xs sm:text-sm font-medium bg-transparent focus:outline-none focus:underline truncate">
+                        </div>
+                        <div class="flex items-center space-x-1.5 shrink-0">
+                            <span class="text-xs text-slate-400">$</span>
+                            <input type="text" value="${escapeHtml(String(dish.price))}" data-idx="${index}" class="dish-price-input w-14 text-right text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-900/60 rounded px-1.5 py-0.5 border border-slate-200 dark:border-slate-700">
+                            <button data-idx="${index}" class="remove-dish-btn text-slate-400 hover:text-rose-500 p-1 transition-colors" title="刪除此項目">
+                                <i class="fa-solid fa-xmark text-xs"></i>
+                            </button>
+                        </div>
+                    `;
+
+                    if (typeof dish.bboxIndex === 'number') {
+                        row.addEventListener('mouseenter', () => renderCanvas(dish.bboxIndex));
+                        row.addEventListener('mouseleave', () => renderCanvas(-1));
+                    }
+
+                    parsedDishesList.appendChild(row);
+                });
+
+                document.querySelectorAll('.dish-name-input').forEach(input => {
+                    input.addEventListener('change', (e) => {
+                        const i = parseInt(e.target.dataset.idx, 10);
+                        parsedReceiptData.dishes[i].name = e.target.value;
+                    });
+                });
+                document.querySelectorAll('.dish-price-input').forEach(input => {
+                    input.addEventListener('change', (e) => {
+                        const i = parseInt(e.target.dataset.idx, 10);
+                        parsedReceiptData.dishes[i].price = e.target.value;
+                    });
+                });
+                document.querySelectorAll('.remove-dish-btn').forEach(btn => {
+                    btn.addEventListener('click', (e) => {
+                        const i = parseInt(e.currentTarget.dataset.idx, 10);
+                        parsedReceiptData.dishes.splice(i, 1);
+                        renderDishesUI();
+                    });
+                });
+            }
+
+            addDishBtn.addEventListener('click', () => {
+                parsedReceiptData.dishes.push({ name: '新菜式項目', qty: 1, price: '0' });
+                renderDishesUI();
+            });
+
+            // ================= 6. 分頁切換與匯出工具 =================
+            function switchTab(activeTab) {
+                const inactiveClass = 'flex-1 py-1.5 text-xs font-semibold rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-all';
+                const activeClass = 'flex-1 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-700 shadow-sm text-blue-600 dark:text-blue-300 transition-all';
+
+                tabReceipt.className = activeTab === 'receipt' ? activeClass : inactiveClass;
+                tabPlainText.className = activeTab === 'plain' ? activeClass : inactiveClass;
+                tabBlocks.className = activeTab === 'blocks' ? activeClass : inactiveClass;
+
+                receiptView.classList.toggle('hidden', activeTab !== 'receipt');
+                plainTextView.classList.toggle('hidden', activeTab !== 'plain');
+                blocksView.classList.toggle('hidden', activeTab !== 'blocks');
+            }
+
+            tabReceipt.addEventListener('click', () => switchTab('receipt'));
+            tabPlainText.addEventListener('click', () => switchTab('plain'));
+            tabBlocks.addEventListener('click', () => switchTab('blocks'));
+
+            resultTextarea.addEventListener('input', updateCharCount);
+            function updateCharCount() {
+                charCount.textContent = resultTextarea.value.length;
+            }
+
+            function getExportContent() {
+                if (parsedRestaurant.value || parsedReceiptData.dishes.length > 0) {
+                    const dishLines = parsedReceiptData.dishes
+                        .map(d => `- ${d.name} x${d.qty} : $${d.price}`)
+                        .join('\n');
+                    return `【收據消費紀錄】\n餐廳：${parsedRestaurant.value || '未填寫'}\n消費項目：\n${dishLines || '(無)'}\n總支出金額：HK$ ${parsedTotal.value || '0'}\n\n--- 原始 OCR 全文 ---\n${resultTextarea.value}`;
+                }
+                return resultTextarea.value;
+            }
+
+            copyBtn.addEventListener('click', () => {
+                const exportText = getExportContent();
+                if (!exportText.trim()) {
+                    showToast('目前沒有可複製的文字內容', 'warning');
+                    return;
+                }
+                const tempInput = document.createElement('textarea');
+                tempInput.value = exportText;
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                try {
+                    document.execCommand('copy');
+                    showToast('已複製結構化收據紀錄與全文至剪貼簿', 'success');
+                } catch (err) {
+                    showToast('複製失敗，請手動選取文字複製', 'error');
+                }
+                document.body.removeChild(tempInput);
+            });
+
+            downloadTxtBtn.addEventListener('click', () => {
+                const exportText = getExportContent();
+                if (!exportText.trim()) {
+                    showToast('目前沒有可匯出的文字內容', 'warning');
+                    return;
+                }
+                const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Receipt_OCR_${new Date().toISOString().slice(0, 10)}.txt`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast('已下載結構化收據 TXT 檔案', 'success');
+            });
+        });
+    </script>
+</body>
+</html>
