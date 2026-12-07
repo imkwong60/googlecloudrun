@@ -642,10 +642,8 @@
                     }
                     const imageBlob = new Blob([new Uint8Array(array)], { type: 'image/jpeg' });
 
-                    const formData = new FormData();
-                    formData.append('image', imageBlob, 'receipt.jpg');
-                    formData.append('lang', langSelect.value);
-
+                     const formData = new FormData();
+                    formData.append('file', imageBlob, 'receipt.jpg'); // 將 'image' 改為 'file'
                     updateProgress('正在等候雲端 PaddleOCR 模型推論回應...', 60);
 
                     const response = await fetch(CLOUD_RUN_API_URL, {
