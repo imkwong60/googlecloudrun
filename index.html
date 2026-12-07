@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>本地端 AI 相片文字辨識 (PaddleOCR Web)</title>
+    <title>收據 AI 文字辨識 (Cloud Run OCR)</title>
     <!-- 引入 Tailwind CSS 進行現代化響應式排版 -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- 引入 Google Fonts Noto Sans TC 與 Inter -->
@@ -63,7 +63,7 @@
                     <h1 class="text-lg sm:text-xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-indigo-500 dark:from-blue-400 dark:to-indigo-300">
                         PaddleOCR Local Web
                     </h1>
-                    <p class="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">100% 瀏覽器本地端 AI 推論・相片隱私絕不外流</p>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">透過 Google Cloud Run OCR API 進行雲端辨識</p>
                 </div>
             </div>
 
@@ -71,7 +71,7 @@
                 <!-- 隱私狀態徽章 -->
                 <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                     <span class="w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>
-                    本地離線沙盒模式
+                    Cloud Run 雲端辨識模式
                 </span>
 
                 <!-- 深色/淺色模式切換按鈕 -->
@@ -125,7 +125,7 @@
                     <div class="flex items-center justify-between bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-xl px-3.5 py-2">
                         <div class="flex items-center space-x-2 truncate">
                             <span id="engineBadge" class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                            <span id="engineStatusText" class="text-xs font-medium truncate">雲端 API 已連線就緒</span>
+                            <span id="engineStatusText" class="text-xs font-medium truncate">API 端點已設定（尚未測試）</span>
                         </div>
                         <span class="text-[11px] text-slate-400 font-mono shrink-0 ml-2">Cloud Run</span>
                     </div>
@@ -165,7 +165,7 @@
                             </div>
                             <h3 class="text-base font-bold mb-1">點擊選擇相片、拖曳至此或直接貼上 (Ctrl+V)</h3>
                             <p class="text-xs text-slate-500 dark:text-slate-400 mb-4 leading-relaxed">
-                                支援 JPG, PNG, WebP, BMP 格式。所有影像運算皆在您的裝置記憶體中完成，絕不經過任何雲端伺服器。
+                                支援 JPG、PNG、WebP、BMP。按下辨識後，相片會上傳至 Google Cloud Run OCR API；請勿上傳敏感影像。
                             </p>
                             <div class="inline-flex items-center px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium shadow-md shadow-blue-500/20">
                                 <i class="fa-solid fa-folder-open mr-2"></i> 瀏覽本地檔案
@@ -191,7 +191,7 @@
                         </button>
 
                         <button id="startOcrBtn" disabled class="flex-1 sm:flex-none px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:from-slate-400 disabled:to-slate-400 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center">
-                            <i class="fa-solid fa-bolt mr-2"></i> 開始本地 AI 文字辨識
+                            <i class="fa-solid fa-bolt mr-2"></i> 開始雲端 OCR 辨識
                         </button>
                     </div>
                 </div>
@@ -212,7 +212,7 @@
                     <!-- 進度條區塊 -->
                     <div id="progressContainer" class="hidden mb-4 bg-slate-50 dark:bg-slate-900/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
                         <div class="flex justify-between text-xs font-medium mb-1.5">
-                            <span id="progressStatus" class="text-blue-600 dark:text-blue-400">正在初始化本地 AI 模型...</span>
+                            <span id="progressStatus" class="text-blue-600 dark:text-blue-400">準備呼叫 Google Cloud Run OCR API...</span>
                             <span id="progressPercent" class="font-bold">0%</span>
                         </div>
                         <div class="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
@@ -626,7 +626,7 @@
                 startOcrBtn.disabled = true;
                 scannerLine.classList.remove('hidden');
                 progressContainer.classList.remove('hidden');
-                updateProgress('正在壓縮影像並連接 Google Cloud Run API...', 20);
+                updateProgress('正在整理影像並連接 Google Cloud Run API...', 20);
 
                 const startTime = performance.now();
 
@@ -651,55 +651,40 @@
                         body: formData
                     });
 
-                    if (!response.ok) {
-                        throw new Error(`Cloud Run API 回應錯誤狀態碼: ${response.status}`);
+                    const responseBody = await response.text();
+                    let resultJson;
+                    try {
+                        resultJson = JSON.parse(responseBody);
+                    } catch (parseError) {
+                        throw new Error(`API 回傳的不是有效 JSON（HTTP ${response.status}）：${responseBody.slice(0, 240)}`);
                     }
 
-                    updateProgress('正在解析辨識結果與結構化收據...', 85);
-                    const resultJson = await response.json();
+                    if (!response.ok) {
+                        throw new Error(`Cloud Run API HTTP ${response.status}：${responseBody.slice(0, 300)}`);
+                    }
+                    if (resultJson && resultJson.success === false) {
+                        throw new Error(`OCR API 回報失敗：${resultJson.error || resultJson.message || '未提供錯誤原因'}`);
+                    }
+
+                    updateProgress('正在整理 OCR 文字區塊與座標...', 85);
 
                     const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
 
-                    // 兼容不同 API 回應格式 (支援 { text: "...", lines: [...] } 或直接回傳文字陣列)
-                    let fullText = '';
-                    let rawLines = [];
-
-                    if (typeof resultJson === 'string') {
-                        fullText = resultJson;
-                        rawLines = fullText.split('\n').map((l, i) => ({
-                            text: l.trim(),
-                            confidence: 95,
-                            bbox: { x0: 50, y0: 40 + i * 40, x1: 580, y1: 75 + i * 40 }
-                        })).filter(l => l.text.length > 0);
-                    } else if (resultJson.text) {
-                        fullText = resultJson.text;
-                        rawLines = resultJson.lines || resultJson.words || fullText.split('\n').map((l, i) => ({
-                            text: l.trim(),
-                            confidence: 95,
-                            bbox: { x0: 50, y0: 40 + i * 40, x1: 580, y1: 75 + i * 40 }
-                        }));
-                    } else if (Array.isArray(resultJson)) {
-                        rawLines = resultJson;
-                        fullText = rawLines.map(item => item.text || item).join('\n');
-                    } else {
-                        // 若 API 回傳自訂格式
-                        fullText = resultJson.full_text || JSON.stringify(resultJson, null, 2);
-                        rawLines = resultJson.boxes || [];
-                    }
+                    // 正規化 Cloud Run 回應。你的 API 格式是 { success, filename, lines:[{text, confidence, box:[[x,y],...]}] }
+                    const normalized = normalizeOcrResponse(resultJson, currentImage.width, currentImage.height);
+                    const fullText = normalized.fullText;
+                    detectedWords = normalized.lines;
 
                     resultTextarea.value = fullText;
                     updateCharCount();
 
-                    detectedWords = rawLines.map((item, idx) => ({
-                        text: item.text || item,
-                        confidence: item.confidence || 90,
-                        bbox: item.bbox || { x0: 40, y0: 30 + idx * 35, x1: 560, y1: 65 + idx * 35 }
-                    }));
+                    // 執行以實際文字區塊座標為主的香港收據解析
 
-                    // 執行【混合式香港收據解析】(Method 1 座標位置 + Method 2 香港關鍵字)
                     parseReceiptHybrid(detectedWords);
 
-                    confidenceBadge.textContent = `平均信心度: 95%`;
+                    const confidenceValues = detectedWords.map(item => Number(item.confidence)).filter(value => Number.isFinite(value));
+                    const averageConfidence = confidenceValues.length ? confidenceValues.reduce((sum, value) => sum + value, 0) / confidenceValues.length : 0;
+                    confidenceBadge.textContent = `平均信心度: ${averageConfidence ? averageConfidence.toFixed(1) : '--'}%`;
                     confidenceBadge.classList.remove('hidden');
                     
                     timeCost.innerHTML = `・耗時: <strong class="text-slate-700 dark:text-slate-200">${elapsed}s</strong>`;
@@ -711,10 +696,14 @@
                     renderBlocksList();
 
                     updateProgress('辨識完成！', 100);
-                    showToast(`Cloud Run 收據解析成功！餐廳：${parsedReceiptData.restaurant || '未檢出'}`, 'success');
+                    if (detectedWords.length) {
+                        showToast(`OCR 完成：讀取 ${detectedWords.length} 個文字區塊；餐廳：${parsedReceiptData.restaurant || '未檢出'}`, 'success');
+                    } else {
+                        showToast('API 已回應，但沒有可用的文字區塊；請查看純文字或原始回應格式。', 'warning');
+                    }
                 } catch (error) {
                     console.error('Cloud Run API 呼叫失敗:', error);
-                    showToast('Cloud Run API 連線失敗，請檢查網路或 API 跨域設定 (CORS)', 'error');
+                    showToast(`OCR 請求失敗：${error.message || '未知錯誤'}（亦請檢查網絡及 CORS）`, 'error');
                 } finally {
                     isProcessing = false;
                     startOcrBtn.disabled = false;
@@ -729,6 +718,123 @@
                 progressStatus.textContent = statusText;
                 progressPercent.textContent = `${percent}%`;
                 progressBar.style.width = `${percent}%`;
+            }
+
+            // 將 PaddleOCR/Cloud Run 的多種回應格式統一成前端使用的 {text, confidence, bbox}。
+            function normalizeOcrResponse(payload, imageWidth = 1000, imageHeight = 1000) {
+                let sourceLines = [];
+                let explicitText = '';
+
+                if (typeof payload === 'string') {
+                    explicitText = payload;
+                } else if (Array.isArray(payload)) {
+                    sourceLines = payload;
+                } else if (payload && typeof payload === 'object') {
+                    explicitText = typeof payload.text === 'string' ? payload.text
+                        : (typeof payload.full_text === 'string' ? payload.full_text : '');
+                    if (Array.isArray(payload.lines)) sourceLines = payload.lines;
+                    else if (Array.isArray(payload.words)) sourceLines = payload.words;
+                    else if (Array.isArray(payload.boxes)) sourceLines = payload.boxes;
+                    else if (payload.data && Array.isArray(payload.data.lines)) sourceLines = payload.data.lines;
+                    else if (payload.result && Array.isArray(payload.result.lines)) sourceLines = payload.result.lines;
+                }
+
+                const toBounds = (item) => {
+                    const candidate = item && (item.bbox || item.box || item.points || item.polygon);
+                    if (!candidate) return null;
+                    if (Array.isArray(candidate)) {
+                        // Cloud Run 現時回傳四個頂點：[[x,y],[x,y],[x,y],[x,y]]
+                        const points = candidate.filter(point => Array.isArray(point) && point.length >= 2)
+                            .map(point => [Number(point[0]), Number(point[1])])
+                            .filter(point => Number.isFinite(point[0]) && Number.isFinite(point[1]));
+                        if (points.length) {
+                            return {
+                                x0: Math.min(...points.map(point => point[0])),
+                                y0: Math.min(...points.map(point => point[1])),
+                                x1: Math.max(...points.map(point => point[0])),
+                                y1: Math.max(...points.map(point => point[1]))
+                            };
+                        }
+                    }
+                    if (candidate && typeof candidate === 'object') {
+                        const x0 = Number(candidate.x0 ?? candidate.left ?? candidate.x);
+                        const y0 = Number(candidate.y0 ?? candidate.top ?? candidate.y);
+                        const x1 = Number(candidate.x1 ?? (Number(candidate.x) + Number(candidate.width)));
+                        const y1 = Number(candidate.y1 ?? (Number(candidate.y) + Number(candidate.height)));
+                        if ([x0, y0, x1, y1].every(Number.isFinite)) return { x0, y0, x1, y1 };
+                    }
+                    return null;
+                };
+
+                const normalizedLines = sourceLines.map((item, index) => {
+                    const text = typeof item === 'string' ? item
+                        : String(item?.text ?? item?.transcription ?? item?.label ?? '').trim();
+                    if (!text) return null;
+                    let confidence = typeof item === 'object' && item !== null ? Number(item.confidence ?? item.score) : NaN;
+                    if (!Number.isFinite(confidence)) confidence = 0;
+                    // PaddleOCR confidence 通常為 0..1，介面顯示百分比。
+                    if (confidence > 0 && confidence <= 1) confidence *= 100;
+                    const bbox = toBounds(item);
+                    return {
+                        text,
+                        confidence,
+                        bbox,
+                        _sourceIndex: index
+                    };
+                }).filter(Boolean);
+
+                // 部分 Cloud Run 版本會先把圖片放大後才回傳 box；若座標範圍明顯大於原圖，
+                // 按原圖尺寸推斷整數縮放倍數，將座標還原，避免偵測框及欄位比例錯位。
+                if (normalizedLines.some(line => line.bbox)) {
+                    const validBoxes = normalizedLines.filter(line => line.bbox);
+                    const maxX = Math.max(...validBoxes.map(line => line.bbox.x1));
+                    const maxY = Math.max(...validBoxes.map(line => line.bbox.y1));
+                    const scaleX = maxX > imageWidth * 1.2 ? Math.max(2, Math.round(maxX / imageWidth)) : 1;
+                    const scaleY = maxY > imageHeight * 1.2 ? Math.max(2, Math.round(maxY / imageHeight)) : 1;
+                    if (scaleX > 1 || scaleY > 1) {
+                        normalizedLines.forEach(line => {
+                            if (!line.bbox) return;
+                            line.bbox = {
+                                x0: line.bbox.x0 / scaleX,
+                                y0: line.bbox.y0 / scaleY,
+                                x1: line.bbox.x1 / scaleX,
+                                y1: line.bbox.y1 / scaleY
+                            };
+                        });
+                    }
+                }
+
+                // 如果 API 只提供純文字，建立無座標的文字行，供純文字檢視使用。
+                if (!normalizedLines.length && explicitText) {
+                    explicitText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).forEach((text, index) => {
+                        normalizedLines.push({
+                            text,
+                            confidence: 0,
+                            bbox: { x0: 20, y0: 30 + index * 38, x1: Math.max(300, imageWidth - 20), y1: 60 + index * 38 },
+                            _sourceIndex: index
+                        });
+                    });
+                }
+
+                const ordered = [...normalizedLines].sort((a, b) => {
+                    const ay = a.bbox ? (a.bbox.y0 + a.bbox.y1) / 2 : a._sourceIndex;
+                    const by = b.bbox ? (b.bbox.y0 + b.bbox.y1) / 2 : b._sourceIndex;
+                    if (Math.abs(ay - by) > 8) return ay - by;
+                    const ax = a.bbox ? a.bbox.x0 : 0;
+                    const bx = b.bbox ? b.bbox.x0 : 0;
+                    return ax - bx;
+                });
+
+                const fullText = explicitText || ordered.map(line => line.text).join('\n');
+                return {
+                    fullText,
+                    lines: ordered.map(line => ({
+                        text: line.text,
+                        confidence: line.confidence,
+                        bbox: line.bbox,
+                        sourceIndex: line._sourceIndex
+                    }))
+                };
             }
 
             function renderBlocksList() {
@@ -781,99 +887,159 @@
                     return;
                 }
 
-                const sortedBlocks = [...blocks].sort((a, b) => (a.bbox?.y0 || 0) - (b.bbox?.y0 || 0));
+                const usableBlocks = blocks.map((block, index) => ({ ...block, _index: index }))
+                    .filter(block => block.bbox && [block.bbox.x0, block.bbox.y0, block.bbox.x1, block.bbox.y1].every(value => Number.isFinite(Number(value))));
 
-                const restaurantKeywords = /(餐廳|冰室|米線|酒家|小食|茶記|咖啡|麵家|食堂|飯店|火鍋|燒味|烘焙|飲食|有限公司|店|Cafe|Kitchen|Restaurant)/i;
-                const excludeHeaderRegex = /(收據|發票|單號|日期|時間|枱號|人數|Receipt|Order|Date|Tel|電話)/i;
-                
-                const topCandidates = sortedBlocks.slice(0, 4);
-                let bestRestaurant = '';
-                let bestScore = -1;
-
-                topCandidates.forEach((block, index) => {
-                    const text = block.text.trim();
-                    if (excludeHeaderRegex.test(text) || /^\d+[-/]\d+/.test(text)) return;
-
-                    const boxHeight = block.bbox ? (block.bbox.y1 - block.bbox.y0) : 30;
-                    let score = boxHeight * (1 - index * 0.15);
-
-                    if (restaurantKeywords.test(text)) {
-                        score += 50;
-                    }
-
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestRestaurant = text;
-                    }
-                });
-
-                if (!bestRestaurant && sortedBlocks.length > 0) {
-                    bestRestaurant = sortedBlocks[0].text;
+                if (!usableBlocks.length) {
+                    // 沒有座標時保留純文字結果，不嘗試猜測菜式欄位。
+                    resetReceiptFields();
+                    return;
                 }
 
-                const totalKeywords = /(總計|合計|合共|應付|實收|總額|Total|Amount|Net)/i;
-                const dishKeywords = /(飯|麵|米線|河|粉|茶|啡|餐|套餐|轉凍飲|少甜|多蔥|皮蛋|雞翼|多士|三文治|奶茶|檸茶|可樂|湯|粥|餃|包|餅)/i;
-                const ignoreItemKeywords = /(找續|現金|八達通|信用卡|支付寶|微信|折扣|服務費|小計|Sub-total|Change|Cash|Octopus|Visa|Master)/i;
+                const imageWidth = currentImage?.width || Math.max(...usableBlocks.map(block => block.bbox.x1)) * 1.15;
+                const imageHeight = currentImage?.height || Math.max(...usableBlocks.map(block => block.bbox.y1)) * 1.15;
+                const centerX = block => (block.bbox.x0 + block.bbox.x1) / 2;
+                const centerY = block => (block.bbox.y0 + block.bbox.y1) / 2;
 
-                let detectedTotal = '';
-                const detectedDishes = [];
-
-                sortedBlocks.forEach((block, idx) => {
-                    const line = block.text.trim();
-                    
-                    const priceMatch = line.match(/(?:HK\$|\$|￥)?\s*(\d+(?:\.\d{1,2})?)\s*$/i) || line.match(/(?:HK\$|\$)\s*(\d+(?:\.\d{1,2})?)/i);
-                    const priceVal = priceMatch ? priceMatch[1] : '';
-
-                    if (totalKeywords.test(line)) {
-                        if (priceVal) {
-                            detectedTotal = priceVal;
+                // 將 OCR 分開辨識的名稱、數量、單價及合計，按垂直座標重組為收據行。
+                const sorted = [...usableBlocks].sort((a, b) => centerY(a) - centerY(b) || centerX(a) - centerX(b));
+                const sortedHeights = sorted.map(block => Math.max(1, block.bbox.y1 - block.bbox.y0)).sort((a, b) => a - b);
+                const medianTextHeight = sortedHeights[Math.floor(sortedHeights.length / 2)] || 18;
+                // 放大座標還原後的字高會較小；以字高動態設定同一收據行的垂直容差，避免把相鄰菜式合併。
+                const rowTolerance = Math.max(7, Math.min(14, medianTextHeight * 0.55));
+                const rows = [];
+                sorted.forEach(block => {
+                    const y = centerY(block);
+                    let bestRow = null;
+                    let bestDistance = Infinity;
+                    rows.forEach(row => {
+                        const distance = Math.abs(row.centerY - y);
+                        if (distance <= rowTolerance && distance < bestDistance) {
+                            bestRow = row;
+                            bestDistance = distance;
                         }
-                        return;
-                    }
-
-                    if (ignoreItemKeywords.test(line) || line === bestRestaurant) {
-                        return;
-                    }
-
-                    const hasQtyOrDollar = /(\$|x\d+|\d+x|^\d+\s+[\u4e00-\u9fa5A-Za-z])/i.test(line);
-                    const hasDishKeyword = dishKeywords.test(line);
-
-                    if ((hasQtyOrDollar && priceVal) || (hasDishKeyword && priceVal) || (hasDishKeyword && idx > 0)) {
-                        let cleanDishName = line
-                            .replace(/(?:HK\$|\$|￥)?\s*\d+(?:\.\d{1,2})?\s*$/i, '')
-                            .replace(/^(\d+\s*[xX*]?\s*|[xX*]\d+\s*)/, '')
-                            .trim();
-
-                        const qtyMatch = line.match(/^(\d+)\s+/);
-                        const qty = qtyMatch ? parseInt(qtyMatch[1], 10) : 1;
-
-                        if (cleanDishName.length >= 2) {
-                            detectedDishes.push({
-                                name: cleanDishName,
-                                qty: qty,
-                                price: priceVal || '--',
-                                bboxIndex: idx
-                            });
-                        }
+                    });
+                    if (!bestRow) {
+                        rows.push({ centerY: y, blocks: [block] });
+                    } else {
+                        bestRow.blocks.push(block);
+                        bestRow.centerY = bestRow.blocks.reduce((sum, item) => sum + centerY(item), 0) / bestRow.blocks.length;
                     }
                 });
+                rows.sort((a, b) => a.centerY - b.centerY);
+                rows.forEach(row => row.blocks.sort((a, b) => centerX(a) - centerX(b)));
 
-                if (!detectedTotal && detectedDishes.length > 0) {
-                    const sum = detectedDishes.reduce((acc, item) => {
-                        const num = parseFloat(item.price);
-                        return acc + (isNaN(num) ? 0 : num);
-                    }, 0);
-                    if (sum > 0) detectedTotal = sum.toFixed(sum % 1 === 0 ? 0 : 2);
+                const isNumericText = text => /^[\s$＄HKHK\$￥¥,，]*\d[\d,，]*(?:\.\d{1,2})?[\s]*$/i.test(String(text || '').trim());
+                const extractAmounts = text => {
+                    const matches = String(text || '').replace(/,/g, '').match(/\d+(?:\.\d{1,2})?/g) || [];
+                    return matches.map(value => Number(value)).filter(value => Number.isFinite(value) && value >= 0);
+                };
+                const metadataRegex = /(台號|臺號|枱號|機號|人數|班次|開枱|開桌|印單|印表|日期|時間|電話|Tel|THANKS|Cash|現金|找續|找零|信用卡|八達通|支付寶|微信|折扣|服務費|小計|Sub.?total|Change|Visa|Master)/i;
+                const totalRegex = /(總計|总计|合計|合计|合共|應付|应付|總額|总额|實收|实收|Total|Amount|Net)/i;
+                const restaurantRegex = /(餐廳|冰室|米線|酒家|小食|茶記|咖啡|麵家|食堂|飯店|火鍋|燒味|烘焙|飲食|Cafe|Kitchen|Restaurant)/i;
+                const headerRegex = /^(名|名稱|品名|數量|單價|合計|單位|Qty|Price|Amount)$/i;
+
+                // 餐廳名只從收據頂部尋找，避免把菜式或桌號誤當成店名。
+                const topCandidates = usableBlocks.filter(block => centerY(block) <= imageHeight * 0.25)
+                    .sort((a, b) => centerY(a) - centerY(b));
+                let bestRestaurant = '';
+                for (const block of topCandidates) {
+                    const text = block.text.trim();
+                    if (!text || metadataRegex.test(text) || headerRegex.test(text) || /^\d/.test(text)) continue;
+                    if (restaurantRegex.test(text)) {
+                        bestRestaurant = text;
+                        break;
+                    }
+                }
+
+                const itemRows = [];
+                rows.forEach(row => {
+                    const rowBlocks = row.blocks;
+                    const rowText = rowBlocks.map(block => block.text).join(' ');
+                    if (metadataRegex.test(rowText)) return;
+
+                    // 菜式名稱位於收據左側；數字欄位位於右側。
+                    const nameBlocks = rowBlocks.filter(block => {
+                        const text = block.text.trim();
+                        const xRatio = centerX(block) / imageWidth;
+                        return xRatio < 0.46 && text && !isNumericText(text) && !headerRegex.test(text) && !totalRegex.test(text);
+                    });
+                    const numericBlocks = rowBlocks.filter(block => isNumericText(block.text));
+                    if (!nameBlocks.length || !numericBlocks.length) return;
+
+                    const lineTotalCandidates = numericBlocks.filter(block => centerX(block) / imageWidth >= 0.68);
+                    const amountCandidates = lineTotalCandidates.length ? lineTotalCandidates : numericBlocks.filter(block => centerX(block) / imageWidth >= 0.58);
+                    if (!amountCandidates.length) return;
+                    const totalBlock = amountCandidates.sort((a, b) => centerX(b) - centerX(a))[0];
+                    const lineTotal = extractAmounts(totalBlock.text).pop();
+                    if (!Number.isFinite(lineTotal)) return;
+
+                    const qtyCandidates = numericBlocks.filter(block => {
+                        const ratio = centerX(block) / imageWidth;
+                        return ratio >= 0.43 && ratio < 0.58;
+                    });
+                    let qty = 1;
+                    if (qtyCandidates.length) {
+                        const qtyValue = extractAmounts(qtyCandidates.sort((a, b) => centerX(a) - centerX(b))[0].text).pop();
+                        if (Number.isFinite(qtyValue) && qtyValue > 0 && qtyValue <= 99) qty = Math.round(qtyValue);
+                    }
+
+                    const name = nameBlocks.sort((a, b) => centerX(a) - centerX(b))
+                        .map(block => block.text.trim())
+                        .join(' ')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                    if (name.length < 1) return;
+
+                    itemRows.push({
+                        name,
+                        qty,
+                        price: Number.isInteger(lineTotal) ? String(lineTotal) : lineTotal.toFixed(2),
+                        bboxIndex: nameBlocks[0]._index,
+                        y: row.centerY
+                    });
+                });
+
+                // 先從「總計／合計／實收」等摘要行找金額；不依賴 OCR 必須正確讀出「總計」兩字。
+                let detectedTotal = '';
+                const summaryRows = rows.filter(row => {
+                    const text = row.blocks.map(block => block.text).join(' ');
+                    return totalRegex.test(text) && !metadataRegex.test(text);
+                });
+                if (summaryRows.length) {
+                    const preferred = summaryRows.find(row => /(總計|总计|合計|合计|合共|應付|应付|總額|总额|Total|Amount|Net)/i.test(row.blocks.map(block => block.text).join(' '))) || summaryRows[0];
+                    const amounts = extractAmounts(preferred.blocks.map(block => block.text).join(' '));
+                    if (amounts.length) detectedTotal = String(amounts[amounts.length - 1].toFixed(2));
+                }
+
+                // 備援：若 OCR 把「總計」辨識錯字，取最後一項菜式之後、付款資訊之前的第一個摘要金額行。
+                if (!detectedTotal && itemRows.length) {
+                    const lastItemY = Math.max(...itemRows.map(item => item.y));
+                    const fallbackRows = rows.filter(row => row.centerY > lastItemY + 12 && !metadataRegex.test(row.blocks.map(block => block.text).join(' ')));
+                    for (const row of fallbackRows) {
+                        const text = row.blocks.map(block => block.text).join(' ');
+                        const amounts = extractAmounts(text);
+                        if (amounts.length && !row.blocks.some(block => centerX(block) / imageWidth < 0.40 && !isNumericText(block.text))) {
+                            detectedTotal = String(amounts[amounts.length - 1].toFixed(2));
+                            break;
+                        }
+                    }
+                }
+
+                if (!detectedTotal && itemRows.length) {
+                    const sum = itemRows.reduce((acc, item) => acc + (parseFloat(item.price) || 0), 0);
+                    if (sum > 0) detectedTotal = sum.toFixed(2);
                 }
 
                 parsedReceiptData = {
                     restaurant: bestRestaurant,
-                    dishes: detectedDishes,
+                    dishes: itemRows.map(({ y, ...dish }) => dish),
                     total: detectedTotal
                 };
 
                 parsedRestaurant.value = bestRestaurant;
                 if (bestRestaurant) restaurantMethodBadge.classList.remove('hidden');
+                else restaurantMethodBadge.classList.add('hidden');
                 parsedTotal.value = detectedTotal;
                 renderDishesUI();
             }
