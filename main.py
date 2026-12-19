@@ -7,6 +7,7 @@ import uuid
 
 app = FastAPI(title="Receipt OCR API")
 
+# 允許所有來源跨網域呼叫
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -15,14 +16,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 唔好喺 module level 初始化
-ocr = None
-
-def get_ocr():
-    global ocr
-    if ocr is None:
-        ocr = PaddleOCR(use_angle_cls=True, lang="ch", show_log=False)
-    return ocr
+# 初始化 PaddleOCR（中英文模型）
+ocr = PaddleOCR(use_angle_cls=True, lang="ch")
 
 @app.get("/")
 def health_check():
@@ -33,6 +28,7 @@ async def scan_receipt(file: UploadFile = File(...)):
     if not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="請上傳圖片檔案")
 
+    # 產生暫存檔名避免多人同時上傳時衝突
     file_ext = os.path.splitext(file.filename)[1] or ".jpg"
     temp_path = f"/tmp/{uuid.uuid4()}{file_ext}"
 
@@ -40,14 +36,15 @@ async def scan_receipt(file: UploadFile = File(...)):
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        result = get_ocr().ocr(temp_path, cls=True)
+        # 執行 OCR 辨識
+        result = ocr.ocr(temp_path, cls=True)
 
         extracted_data = []
         if result and result[0]:
             for line in result[0]:
-                box = line[0]
-                text = line[1][0]
-                conf = line[1][1]
+                box = line[0]       # 文字四個角的座標
+                text = line[1][0]   # 辨識出的文字內容
+                conf = line[1][1]   # 信心度 (0~1)
                 extracted_data.append({
                     "text": text,
                     "confidence": round(float(conf), 4),
@@ -62,5 +59,6 @@ async def scan_receipt(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
+        # 辨識完成後刪除暫存圖片，釋放空間
         if os.path.exists(temp_path):
             os.remove(temp_path)
